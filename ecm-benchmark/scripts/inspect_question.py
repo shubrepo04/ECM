@@ -52,8 +52,8 @@ def main():
     parser.add_argument("question_id")
     args = parser.parse_args()
 
-    if not os.environ.get("GROQ_API_KEY"):
-        print("ERROR: GROQ_API_KEY is not set.")
+    if not os.environ.get("FREELLMAPI_KEY") and not os.environ.get("GROQ_API_KEY"):
+        print("ERROR: No LLM backend configured. Set FREELLMAPI_KEY or GROQ_API_KEY.")
         sys.exit(1)
 
     item = find_instance(args.data_path, args.question_id)
