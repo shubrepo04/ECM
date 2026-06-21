@@ -1,41 +1,56 @@
 """
-Thin wrapper around the Groq API so every ECM component calls the model
-the same way and we can swap models or add retries in one place.
+Thin LLM wrapper. Supports two backends, selected by environment variables:
 
-Requires GROQ_API_KEY to be set in the environment.
+  FreeLLMAPI (recommended — stacks 16 free-tier providers with auto-failover):
+    FREELLMAPI_KEY=freellmapi-...   (required)
+    FREELLMAPI_URL=http://localhost:3001/v1  (default)
+    FREELLMAPI_MODEL=auto           (default; or any specific model name)
+
+  Groq (original backend, fallback when FREELLMAPI_KEY is not set):
+    GROQ_API_KEY=gsk_...            (required)
 """
 
 import os
 import json
 import time
-from groq import Groq
+from openai import OpenAI
 
-# llama-3.3-70b-versatile is Groq's current general-purpose production
-# model, strong enough for the judge/encoder/crossover roles this project
-# needs. Override with the `model` argument on any call if you want to
-# try a different Groq-hosted model.
 DEFAULT_MODEL = "llama-3.3-70b-versatile"
 
 _client = None
+_default_model = None
 
 
-def get_client() -> Groq:
-    global _client
-    if _client is None:
-        api_key = os.environ.get("GROQ_API_KEY")
-        if not api_key:
-            raise RuntimeError(
-                "GROQ_API_KEY is not set. Export it before running "
-                "any script that calls the model."
-            )
-        _client = Groq(api_key=api_key)
+def get_client() -> OpenAI:
+    global _client, _default_model
+    if _client is not None:
+        return _client
+
+    freellmapi_key = os.environ.get("FREELLMAPI_KEY")
+    if freellmapi_key:
+        base_url = os.environ.get("FREELLMAPI_URL", "http://localhost:3001/v1")
+        _default_model = os.environ.get("FREELLMAPI_MODEL", "auto")
+        _client = OpenAI(api_key=freellmapi_key, base_url=base_url)
+        return _client
+
+    groq_key = os.environ.get("GROQ_API_KEY")
+    if not groq_key:
+        raise RuntimeError(
+            "No LLM backend configured. Set FREELLMAPI_KEY (recommended) "
+            "or GROQ_API_KEY before running any script that calls the model."
+        )
+    _default_model = DEFAULT_MODEL
+    _client = OpenAI(
+        api_key=groq_key,
+        base_url="https://api.groq.com/openai/v1",
+    )
     return _client
 
 
 def call_model(
     system: str,
     user: str,
-    model: str = DEFAULT_MODEL,
+    model: str = None,
     max_tokens: int = 2000,
     retries: int = 3,
 ) -> str:
@@ -44,17 +59,14 @@ def call_model(
     linear backoff. Raises on the final failure rather than swallowing it,
     since a silently-failed fitness evaluation would corrupt benchmark
     results without anyone noticing.
-
-    Groq's API follows the OpenAI message format: system and user content
-    are both entries in the same `messages` list, unlike Anthropic's
-    separate `system` parameter.
     """
     client = get_client()
+    resolved_model = model or _default_model
     last_err = None
     for attempt in range(retries):
         try:
             response = client.chat.completions.create(
-                model=model,
+                model=resolved_model,
                 max_completion_tokens=max_tokens,
                 messages=[
                     {"role": "system", "content": system},
@@ -71,7 +83,7 @@ def call_model(
 def call_model_json(
     system: str,
     user: str,
-    model: str = DEFAULT_MODEL,
+    model: str = None,
     max_tokens: int = 2000,
     retries: int = 3,
 ) -> dict:
@@ -88,4 +100,6 @@ def call_model_json(
         if cleaned.startswith("json"):
             cleaned = cleaned[4:]
     cleaned = cleaned.strip().strip("`").strip()
+    # Remove control characters (except whitespace) that some models emit
+    cleaned = "".join(c for c in cleaned if c >= " " or c in "\n\r\t")
     return json.loads(cleaned)

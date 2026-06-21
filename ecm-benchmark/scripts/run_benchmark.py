@@ -97,8 +97,8 @@ def main():
     parser.add_argument("--sleep", type=float, default=0.0, help="Seconds to sleep between instances, to respect rate limits")
     args = parser.parse_args()
 
-    if not os.environ.get("GROQ_API_KEY"):
-        print("ERROR: GROQ_API_KEY is not set in the environment.")
+    if not os.environ.get("FREELLMAPI_KEY") and not os.environ.get("GROQ_API_KEY"):
+        print("ERROR: No LLM backend configured. Set FREELLMAPI_KEY or GROQ_API_KEY.")
         sys.exit(1)
 
     os.makedirs(args.results_dir, exist_ok=True)
